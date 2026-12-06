@@ -160,7 +160,7 @@ enforces them follows [Proxies and game servers together](#proxies-and-game-serv
 
 ## Files
 
-- `config.yml`: `language` (en, es), `server-id`, `gateway-url`, `requirements-reminder-minutes`, `auto-update`, `debug`.
+- `config.yml`: `language` (en, es, fr, pt, ru, tr), `server-id`, `gateway-url`, `requirements-reminder-minutes`, `auto-update`, `debug`.
 - `lang/<code>/messages.yml`: every message, copied once and never overwritten; a key missing
   from the file reads from the jar. Colours are `<#rrggbb>` (the Exylia palette by default),
   `&` codes or palette names such as `{primary}`; `<click:…>` and `<hover:show_text:'…'>` work
