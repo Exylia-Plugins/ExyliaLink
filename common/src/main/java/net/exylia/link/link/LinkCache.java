@@ -58,6 +58,11 @@ public final class LinkCache implements ExyliaLinkApi {
         statuses.remove(player);
     }
 
+    /** This install left its network: what that one said about the players here no longer holds. */
+    public void clear() {
+        statuses.clear();
+    }
+
     @Override
     public boolean isLinked(@NotNull UUID player) {
         Status status = statuses.get(player);

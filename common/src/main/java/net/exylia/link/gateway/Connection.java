@@ -188,6 +188,9 @@ public final class Connection implements WebSocket.Listener {
             closeSocket("network changed");
             state = State.UNLINKED;
             waitUntil = 0;
+            if (!first) {
+                plugin.networkLeft();
+            }
             plugin.info(read == null ? "Not connected to Exylia Link: run /linkadmin connect to link this server."
                     : "Linked to the Exylia Link network " + read.workspaceName() + ".");
         }
@@ -240,6 +243,7 @@ public final class Connection implements WebSocket.Listener {
                         plugin.warn("Could not delete " + store.file().getFileName() + ": " + failure.getMessage());
                     }
                     relink();
+                    plugin.networkLeft();
                     plugin.secretRevoked();
                 }
                 case 400 -> {

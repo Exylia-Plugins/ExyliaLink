@@ -72,6 +72,8 @@ public final class LinkCore {
     private Updater updater;
     /** {@code network.state}: whether a proxy of the network is connected; {@code null} unknown. */
     private volatile Boolean proxyOnNetwork;
+    /** The last {@link #proxyOnNetwork} that was known: a reconnect that says the same changes nothing. */
+    private Boolean lastKnownProxy;
     /** Counts the welcomes, so the status requests still queued for an older socket stop. */
     private final AtomicInteger welcomes = new AtomicInteger();
 
@@ -204,6 +206,17 @@ public final class LinkCore {
         }
     }
 
+    /**
+     * Disconnected here, linked to another network or the secret revoked: nothing the old network
+     * said (statuses, requirements, its proxy) holds any more.
+     */
+    public void networkLeft() {
+        cache.clear();
+        requirements.update(null);
+        proxyOnNetwork = null;
+        lastKnownProxy = null;
+    }
+
     /** {@code link.status} for one online player, into the cache. Never from a placeholder. */
     public void refreshStatus(@NotNull UUID player) {
         connection.request("link.status", Frames.map("uuid", player.toString())).whenComplete((data, failure) -> {
@@ -243,9 +256,9 @@ public final class LinkCore {
      * gateway, or the socket closed). Requirements are decided again when it really changes.
      */
     public void networkState(@Nullable Boolean proxy) {
-        Boolean before = proxyOnNetwork;
         proxyOnNetwork = proxy;
-        if (proxy != null && !proxy.equals(before)) {
+        if (proxy != null && !proxy.equals(lastKnownProxy)) {
+            lastKnownProxy = proxy;
             debug("Network state: " + (proxy ? "a proxy enforces requirements" : "no proxy connected"));
             requirements.recheckAll();
         }
