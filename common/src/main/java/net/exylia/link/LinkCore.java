@@ -26,10 +26,12 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
 
 /**
@@ -45,6 +47,11 @@ public final class LinkCore {
 
     public static final String ADMIN = "exylialink.admin";
     public static final String LINK = "exylialink.link";
+    /**
+     * Statuses asked for per second after a welcome. The gateway closes a socket past 1 000 frames in
+     * 10 s and answers 1 200 statuses a minute: a full proxy asking at once would never stay connected.
+     */
+    private static final int STATUSES_PER_SECOND = 20;
     private static final long COMPACT_EVERY_MILLIS = 24L * 60 * 60 * 1000;
 
     private final Platform platform;
@@ -65,6 +72,8 @@ public final class LinkCore {
     private Updater updater;
     /** {@code network.state}: whether a proxy of the network is connected; {@code null} unknown. */
     private volatile Boolean proxyOnNetwork;
+    /** Counts the welcomes, so the status requests still queued for an older socket stop. */
+    private final AtomicInteger welcomes = new AtomicInteger();
 
     public LinkCore(@NotNull Platform platform) {
         this.platform = platform;
@@ -185,7 +194,14 @@ public final class LinkCore {
 
     /** {@code welcome}: statuses may have changed while the socket was down. */
     public void welcomed() {
-        platform.online().forEach(player -> refreshStatus(player.uuid()));
+        List<UUID> players = platform.online().stream().map(Platform.Online::uuid).toList();
+        int welcome = welcomes.incrementAndGet();
+        for (int from = 0; from < players.size(); from += STATUSES_PER_SECOND) {
+            List<UUID> batch = players.subList(from, Math.min(players.size(), from + STATUSES_PER_SECOND));
+            scheduler.later(from / STATUSES_PER_SECOND * 1_000L, () -> {
+                if (welcomes.get() == welcome) batch.forEach(this::refreshStatus);
+            });
+        }
     }
 
     /** {@code link.status} for one online player, into the cache. Never from a placeholder. */
