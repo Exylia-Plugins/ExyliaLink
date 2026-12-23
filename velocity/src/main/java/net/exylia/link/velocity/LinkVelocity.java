@@ -101,8 +101,10 @@ public final class LinkVelocity implements Platform {
 
     @Subscribe(order = PostOrder.LAST)
     public void onDisconnect(DisconnectEvent event) {
-        // A refused duplicate login leaves the player who is really online in place.
-        if (core != null && event.getLoginStatus() != DisconnectEvent.LoginStatus.CONFLICTING_LOGIN) {
+        // A refused duplicate login, or a connection a newer login replaced, leaves the player who is
+        // really online in place.
+        if (core != null && event.getLoginStatus() != DisconnectEvent.LoginStatus.CONFLICTING_LOGIN
+                && server.getPlayer(event.getPlayer().getUniqueId()).filter(now -> now != event.getPlayer()).isEmpty()) {
             core.quit(event.getPlayer().getUniqueId());
         }
     }

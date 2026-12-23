@@ -77,7 +77,11 @@ public final class LinkBungee extends Plugin implements Platform, Listener {
 
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onQuit(PlayerDisconnectEvent event) {
-        core.quit(event.getPlayer().getUniqueId());
+        // A connection a newer login replaced leaves the player who is really online in place.
+        ProxiedPlayer now = getProxy().getPlayer(event.getPlayer().getUniqueId());
+        if (now == null || now == event.getPlayer()) {
+            core.quit(event.getPlayer().getUniqueId());
+        }
     }
 
     /** Every command a player types reaches the proxy first, also those it forwards to the backend. */
