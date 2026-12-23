@@ -84,6 +84,36 @@ class GrantJournalTest {
     }
 
     @Test
+    void aCompactionThatFailsLeavesTheJournalWorking() throws Exception {
+        Path file = folder.resolve("grants.log");
+        Path blocker = folder.resolve("grants.log.tmp");
+        try (GrantJournal journal = new GrantJournal(file)) {
+            journal.record("rg_1");
+            Files.createDirectory(blocker);
+            assertThrows(java.io.IOException.class, journal::compact);
+            assertTrue(journal.contains("rg_1"));
+            journal.record("rg_2");
+        }
+        Files.delete(blocker);
+        try (GrantJournal reopened = new GrantJournal(file)) {
+            assertTrue(reopened.contains("rg_1"));
+            assertTrue(reopened.contains("rg_2"));
+        }
+    }
+
+    @Test
+    void bytesThatAreNotTextNeverLoseTheOtherLines() throws Exception {
+        Path file = folder.resolve("grants.log");
+        byte[] good = (System.currentTimeMillis() + " rg_ok\n").getBytes(StandardCharsets.UTF_8);
+        byte[] all = java.util.Arrays.copyOf(new byte[]{(byte) 0xff, (byte) 0xfe, '\n'}, 3 + good.length);
+        System.arraycopy(good, 0, all, 3, good.length);
+        Files.write(file, all);
+        try (GrantJournal journal = new GrantJournal(file)) {
+            assertTrue(journal.contains("rg_ok"));
+        }
+    }
+
+    @Test
     void refusesIdsThatWouldBreakTheFormat() throws Exception {
         try (GrantJournal journal = new GrantJournal(folder.resolve("grants.log"))) {
             assertThrows(IllegalArgumentException.class, () -> journal.record("a\nb"));

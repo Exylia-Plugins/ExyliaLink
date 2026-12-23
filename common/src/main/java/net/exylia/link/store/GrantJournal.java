@@ -54,24 +54,26 @@ public final class GrantJournal implements AutoCloseable {
             throw new IllegalArgumentException("grant id cannot be journaled: " + grantId);
         }
         long now = clock.getAsLong();
+        // First: a grant that ran is known here even when the disk refuses the line.
+        executed.put(grantId, now);
         channel.write(ByteBuffer.wrap((now + " " + grantId + "\n").getBytes(StandardCharsets.UTF_8)));
         channel.force(false);
-        executed.put(grantId, now);
     }
 
     public synchronized int size() {
         return executed.size();
     }
 
-    /** Drops what is past the retention and rewrites the file; safe at any time. */
+    /**
+     * Drops what is past the retention and rewrites the file; safe at any time. When it cannot, the
+     * file, what is known and the open journal stay as they were.
+     */
     public synchronized void compact() throws IOException {
-        if (channel != null) {
-            channel.close();
-        }
-        executed.clear();
         long cutoff = clock.getAsLong() - KEEP_MILLIS;
+        Map<String, Long> kept = new HashMap<>(executed);
         if (Files.exists(file)) {
-            String text = Files.readString(file, StandardCharsets.UTF_8);
+            // Damaged bytes are replaced rather than refused: one bad line never loses the others.
+            String text = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
             // Without a final newline the last line may be cut short: it was never acknowledged.
             int complete = text.lastIndexOf('\n') + 1;
             for (String line : text.substring(0, complete).split("\n")) {
@@ -80,26 +82,32 @@ public final class GrantJournal implements AutoCloseable {
                     continue;
                 }
                 try {
-                    long at = Long.parseLong(line.substring(0, space));
-                    if (at >= cutoff) {
-                        executed.merge(line.substring(space + 1), at, Math::max);
-                    }
+                    kept.merge(line.substring(space + 1), Long.parseLong(line.substring(0, space)), Math::max);
                 } catch (NumberFormatException damaged) {
-                    // Skipped: one bad line never loses the others.
+                    // Skipped.
                 }
             }
         }
+        kept.values().removeIf(at -> at < cutoff);
         Files.createDirectories(file.toAbsolutePath().getParent());
         Path temp = file.resolveSibling(file.getFileName() + ".tmp");
         try (FileChannel out = FileChannel.open(temp, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
                 StandardOpenOption.TRUNCATE_EXISTING)) {
             StringBuilder lines = new StringBuilder();
-            executed.forEach((id, at) -> lines.append(at).append(' ').append(id).append('\n'));
+            kept.forEach((id, at) -> lines.append(at).append(' ').append(id).append('\n'));
             out.write(ByteBuffer.wrap(lines.toString().getBytes(StandardCharsets.UTF_8)));
             out.force(true);
         }
-        Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        channel = FileChannel.open(file, StandardOpenOption.WRITE, StandardOpenOption.APPEND);
+        if (channel != null) {
+            channel.close();
+        }
+        try {
+            Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            channel = FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND);
+        }
+        executed.clear();
+        executed.putAll(kept);
     }
 
     @Override
