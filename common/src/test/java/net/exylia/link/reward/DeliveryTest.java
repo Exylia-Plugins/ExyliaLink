@@ -11,6 +11,7 @@ import static net.exylia.link.reward.Delivery.Outcome.EXPIRED;
 import static net.exylia.link.reward.Delivery.Outcome.OFFLINE;
 import static net.exylia.link.reward.Delivery.Outcome.RUN;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -48,6 +49,14 @@ class DeliveryTest {
         assertTrue(grant.requireOnline());
         assertEquals(1796342400000L, grant.expiresAt());
         assertEquals(List.of("lp user Jeb parent addtemp booster 30d", "give Jeb diamond 5"), grant.expanded("Jeb"));
+    }
+
+    @Test
+    void aNameThatMeansEverybodyIsNotOnePlayer() {
+        assertFalse(Delivery.namesOnePlayer("@a"));
+        assertFalse(Delivery.namesOnePlayer("*"));
+        assertTrue(Delivery.namesOnePlayer("Notch"));
+        assertTrue(Delivery.namesOnePlayer("*Bedrock"), "a Floodgate prefix");
     }
 
     @Test

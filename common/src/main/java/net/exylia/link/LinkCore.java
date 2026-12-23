@@ -115,7 +115,9 @@ public final class LinkCore {
         if (connection != null) connection.stop();
         if (presence != null) presence.close();
         if (requirements != null) requirements.close();
-        scheduler.shutdown();
+        // Before the scheduler: stopping it drops the write a grant that just ran is waiting for, and
+        // interrupting one half way closes the file.
+        if (rewards != null) rewards.close();
         if (journal != null) {
             try {
                 journal.close();
@@ -123,6 +125,7 @@ public final class LinkCore {
                 // Every line was already forced to disk.
             }
         }
+        scheduler.shutdown();
     }
 
     private void loadMessages() {

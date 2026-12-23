@@ -51,6 +51,14 @@ public final class Delivery {
     }
 
     /**
+     * Whether a name in place of {@code {player}} is one player to the commands that read it: an
+     * offline-mode server lets somebody join as {@code @a} or {@code *}, which many read as everybody.
+     */
+    public static boolean namesOnePlayer(String name) {
+        return !name.startsWith("@") && !name.equals("*") && !name.equals("**");
+    }
+
+    /**
      * The order matters: a duplicate is {@code DELIVERED} even past its expiry or with the player
      * gone, because its commands already ran.
      */

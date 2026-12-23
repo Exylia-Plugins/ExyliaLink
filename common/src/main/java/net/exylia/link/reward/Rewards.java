@@ -26,6 +26,9 @@ public final class Rewards {
     private final GrantJournal journal;
     /** Grants between their frame and their ack here: a resend meanwhile is dropped, the first one acks. */
     private final Set<String> inFlight = ConcurrentHashMap.newKeySet();
+    /** Grants whose commands started and that are not in the journal yet. */
+    private final Set<String> unrecorded = ConcurrentHashMap.newKeySet();
+    private volatile boolean closed;
 
     public Rewards(@NotNull LinkCore plugin, @NotNull GrantJournal journal) {
         this.plugin = plugin;
@@ -66,7 +69,24 @@ public final class Rewards {
     private void run(Delivery.Grant grant) {
         Optional<String> current = plugin.platform().online().stream()
                 .filter(player -> player.uuid().equals(grant.uuid())).map(Platform.Online::name).findFirst();
-        List<String> commands = grant.expanded(current.orElse(grant.name()));
+        if (grant.requireOnline() && current.isEmpty()) {
+            // Left while this waited for its thread: nothing ran, so it comes back on their next join.
+            done(grant, Frames.failed(grant.grantId(), "player_offline",
+                    grant.name() + " left " + plugin.serverId() + " before it ran"));
+            return;
+        }
+        String name = current.orElse(grant.name());
+        if (!Delivery.namesOnePlayer(name)) {
+            plugin.warn("Reward " + grant.grantId() + " was refused: '" + name + "' would name every player in a command.");
+            done(grant, Frames.failed(grant.grantId(), "internal", "The player's name cannot be used in a command"));
+            return;
+        }
+        List<String> commands = grant.expanded(name);
+        unrecorded.add(grant.grantId());
+        if (closed && unrecorded.remove(grant.grantId())) {
+            // Nothing could record it any more: left unanswered, the gateway sends it again.
+            return;
+        }
         for (String command : commands) {
             try {
                 if (!plugin.platform().dispatch(command)) {
@@ -78,13 +98,26 @@ public final class Rewards {
             }
         }
         plugin.scheduler().async(() -> {
-            try {
-                journal.record(grant.grantId());
-            } catch (Exception failure) {
-                plugin.warn("Reward " + grant.grantId() + " ran but could not be recorded: " + failure.getMessage());
-            }
+            record(grant.grantId());
             done(grant, Frames.delivered(grant.grantId()));
         });
+    }
+
+    private synchronized void record(String grantId) {
+        if (!unrecorded.remove(grantId)) {
+            return;
+        }
+        try {
+            journal.record(grantId);
+        } catch (Exception failure) {
+            plugin.warn("Reward " + grantId + " ran but could not be recorded: " + failure.getMessage());
+        }
+    }
+
+    /** On disable: grants that ran are recorded now, or the gateway's resend would run them again. */
+    public synchronized void close() {
+        closed = true;
+        List.copyOf(unrecorded).forEach(this::record);
     }
 
     private void done(Delivery.Grant grant, String ack) {
