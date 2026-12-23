@@ -25,7 +25,8 @@ import java.util.concurrent.atomic.AtomicLong;
  * <p>Every state change happens under this object's lock: the one-second tick (on the plugin's
  * own scheduler) and the socket's callbacks, which the JDK delivers one at a time per socket and which ask
  * for the next frame only once the current one is handled, so frames are processed in order.
- * Nothing here blocks on the server's threads.
+ * The server's threads take this lock too (a join sends a frame), so nothing waits for the network
+ * while holding it.
  */
 public final class Connection implements WebSocket.Listener {
 
@@ -129,9 +130,17 @@ public final class Connection implements WebSocket.Listener {
     }
 
     /** Every second, on the plugin's scheduler. */
-    public synchronized void tick() {
+    public void tick() {
+        NetworkStore.Network toRegister = step();
+        if (toRegister != null) {
+            register(toRegister);
+        }
+    }
+
+    /** @return the network to register with now, which blocks and so waits until the lock is let go */
+    private synchronized @Nullable NetworkStore.Network step() {
         if (state == State.STOPPED) {
-            return;
+            return null;
         }
         long now = System.currentTimeMillis();
         if (now - lastNetworkRead >= READ_NETWORK_EVERY_MILLIS) {
@@ -143,18 +152,18 @@ public final class Connection implements WebSocket.Listener {
             }
         }
         if (network == null || stoppedForProtocol || now < waitUntil) {
-            return;
+            return null;
         }
         if (token == null && state == State.UNLINKED) {
-            register();
-            return;
+            state = State.REGISTERING;
+            return network;
         }
         if (socket == null && state == State.UNLINKED && token != null) {
             connect();
-            return;
+            return null;
         }
         if (state != State.WELCOMED) {
-            return;
+            return null;
         }
         if (now - lastSnapshot >= SNAPSHOT_EVERY_MILLIS) {
             lastSnapshot = now;
@@ -165,6 +174,7 @@ public final class Connection implements WebSocket.Listener {
             ByteBuffer stamp = ByteBuffer.allocate(Long.BYTES).putLong(System.nanoTime()).flip();
             socket.sendPing(stamp);
         }
+        return null;
     }
 
     private void networkRead(@Nullable NetworkStore.Network read) {
@@ -185,17 +195,36 @@ public final class Connection implements WebSocket.Listener {
 
     // ----------------------------------------------------------- registration
 
-    private void register() {
-        state = State.REGISTERING;
-        NetworkStore.Network current = network;
+    private void register(NetworkStore.Network current) {
+        GatewayHttp.Response response = null;
+        String failed = null;
         try {
-            GatewayHttp.Response response = http.post("/v1/servers/register", Frames.map(
+            response = http.post("/v1/servers/register", Frames.map(
                     "serverId", Frames.clip(plugin.serverId(), 64),
                     "instanceId", instanceId.toString(),
                     "pluginVersion", plugin.pluginVersion(),
                     "platform", plugin.platform().platform(),
                     "minecraftVersion", plugin.minecraftVersion(),
                     "protocol", Frames.PROTOCOL), current.secret());
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            failed = "register interrupted";
+        } catch (Exception failure) {
+            failed = "register failed: " + failure.getMessage();
+        }
+        registered(current, response, failed);
+    }
+
+    private synchronized void registered(NetworkStore.Network current, @Nullable GatewayHttp.Response response,
+                                         @Nullable String failed) {
+        if (state != State.REGISTERING) {
+            // Stopped while it was asking.
+            return;
+        }
+        state = State.UNLINKED;
+        if (response == null) {
+            retry(failed, 0);
+        } else {
             switch (response.status()) {
                 case 200 -> {
                     token = response.string("serverToken");
@@ -220,14 +249,6 @@ public final class Connection implements WebSocket.Listener {
                 case 403 -> later("network suspended");
                 default -> retry("register answered " + response.status(), response.retryAfterSeconds());
             }
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            retry("register interrupted", 0);
-        } catch (Exception failure) {
-            retry("register failed: " + failure.getMessage(), 0);
-        }
-        if (state == State.REGISTERING) {
-            state = State.UNLINKED;
         }
     }
 
